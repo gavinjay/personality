@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-gray-100">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Personality Test Hub</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Fade-in animation */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .fade-in { animation: fadeIn 0.5s ease-out forwards; }
+
+        /* Custom styles for radio buttons */
+        .scale-radio {
+            -webkit-appearance: none; -moz-appearance: none; appearance: none;
+            width: 2.5rem; height: 2.5rem; border-radius: 50%;
+            border: 2px solid #cbd5e1; background-color: #ffffff;
+            transition: all 0.2s ease; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 600; color: #64748b;
+        }
+        .scale-radio:hover { border-color: #3b82f6; color: #3b82f6; }
+        .scale-radio:checked { background-color: #3b82f6; border-color: #3b82f6; color: #ffffff; }
+        .scale-radio:focus { outline: none; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.4); }
+        .scale-radio-label { text-align: center; font-size: 0.875rem; color: #475569; }
+        
+        /* Modal Styles */
+        .modal-backdrop {
+            position: fixed; inset: 0;
+            background-color: rgba(0, 0, 0, 0.5);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 50;
+        }
+        .modal {
+            background: white;
+            border-radius: 0.5rem;
+            padding: 2rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            max-width: 500px;
+            width: 90%;
+        }
+    </style>
+</head>
+<body class="h-full font-sans text-gray-800 antialiased">
+    <div id="app" class="min-h-full p-4 sm:p-8">
+        <!-- App content will be rendered here by JavaScript -->
+    </div>
+    <div id="modal-container"></div>
+
+    <script type="module">
+        // --- STATE MANAGEMENT ---
+        const app = document.getElementById('app');
+        const modalContainer = document.getElementById('modal-container');
+        const APP_STATE_KEY_RESULTS = 'personalityHubResults';
+        const APP_STATE_KEY_PROGRESS = 'personalityHubProgress';
+        
+        let state = {
+            currentPage: 'home', // 'home', 'test', 'results'
+            currentTestKey: null,
+            currentQuestionIndex: 0,
+            answers: {}, // Will be loaded from localStorage
+            // Initialize results with explicit nulls to fix the "All Completed" bug
+            results: {
+                mbti: null,
+                strengths: null,
+                attachment: null,
+                bigfive: null,
+                enneagram: null,
+                lovelanguages: null,
+                disc: null,
+                grit: null,
+                multi_intel: null,
+                eq: null,
+                type_abc: null,
+            }, 
+            compareResults: null, // For shared links
+        };
+
+        // --- STATE PERSISTENCE ---
+        function saveResultsState() {
+            try {
+                const stateToSave = JSON.stringify(state.results);
+                localStorage.setItem(APP_STATE_KEY_RESULTS, stateToSave);
+            } catch (e) { console.error("Could not save results state:", e); }
+        }
+
+        function saveProgressState() {
+            try {
+                const progress = {
+                    answers: state.answers,
+                    currentTestKey: state.currentTestKey,
+                    currentQuestionIndex: state.currentQuestionIndex,
+                };
+                localStorage.setItem(APP_STATE_KEY_PROGRESS, JSON.stringify(progress));
+            } catch (e) { console.error("Could not save progress state:", e); }
+        }
+
+        function loadState() {
+            try {
+                // 1. Load Completed Results
+                const savedResults = localStorage.getItem(APP_STATE_KEY_RESULTS);
+                if (savedResults) {
+                    // Merge carefully so we don't overwrite nulls with undefined if schema changed
+                    const parsed = JSON.parse(savedResults);
+                    state.results = { ...state.results, ...parsed };
+                }
+
+                // 2. Load In-Progress Answers
+                const savedProgress = localStorage.getItem(APP_STATE_KEY_PROGRESS);
+                if (savedProgress) {
+                    const { answers } = JSON.parse(savedProgress);
+                    state.answers = answers || {};
+                }
+
+                // 3. Check for Comparison Data in URL
+                const urlParams = new URLSearchParams(window.location.search);
+                const compareData = urlParams.get('compareData');
+                if (compareData) {
+                    try {
+                        state.compareResults = JSON.parse(atob(compareData));
+                    } catch(e) {
+                        console.error("Invalid comparison data in URL");
+                    }
+                    // Clean URL
+                    window.history.replaceState(null, '', window.location.pathname);
+                }
+
+            } catch (e) { console.error("Could not load state:", e); }
+        }
+        
+        function clearProgressState(testKey) {
+            if (state.answers[testKey]) {
+                state.answers[testKey] = {};
+            }
+            state.currentTestKey = null;
+            state.currentQuestionIndex = 0;
+            saveProgressState();
+        }
+
+        // --- QUIZ DATA "DATABASE" ---
+        const quizzes = {
+            // --- MBTI (Myers-Briggs) ---
+            mbti: {
+                title: "Myers-Briggs Type (MBTI)",
+                description: "Based on Carl Jung's theories, this 20-question quiz helps identify your 4-letter personality type and cognitive preferences.",
+                questions: [
+                    { q: "At a social event, you are more likely to:", a: "Interact with many different people, including strangers.", b: "Talk in-depth with a few people you already know.", type: 'E' },
+                    { q: "When you learn a new skill, you prefer:", a: "To understand the underlying concepts and theories first.", b: "To get hands-on experience and learn by doing.", type: 'N' },
+                    { q: "When making a significant decision, you place more weight on:", a: "Objective logic, facts, and principles.", b: "The impact on the people involved and personal values.", type: 'T' },
+                    { q: "You prefer your life to be:", a: "Planned, orderly, and scheduled.", b: "Spontaneous, flexible, and adaptable.", type: 'J' },
+                    { q: "After a long week, you feel:", a: "Energized by more social engagement.", b: "Drained and in need of quiet time alone.", type: 'E' },
+                    { q: "You are more interested in:", a: "The realistic and what is currently tangible.", b: "The possible and what could be in the future.", type: 'S' }, // Note: A=S here
+                    { q: "When a friend is upset, you are more likely to:", a: "Offer practical solutions and help them analyze the problem.", b: "Provide emotional support and express empathy.", type: 'T' },
+                    { q: "When going on a trip, you prefer to:", a: "Have a detailed itinerary.", b: "Decide what to do as you go.", type: 'J' },
+                    { q: "In a group meeting, you tend to:", a: "Process your thoughts by talking them out.", b: "Think things through internally before you speak.", type: 'E' },
+                    { q: "You would describe yourself as more:", a: "Down-to-earth and practical.", b: "Imaginative and conceptual.", type: 'S' }, // A=S
+                    { q: "You believe it is more important to be:", a: "Fair and just.", b: "Merciful and compassionate.", type: 'T' },
+                    { q: "You feel more comfortable when things are:", a: "Decided and settled.", b: "Open-ended with options still available.", type: 'J' },
+                    { q: "In your social life, you are generally:", a: "Easy to get to know and approachable.", b: "More private and reserved.", type: 'E' },
+                    { q: "When following instructions, you prefer:", a: "Clear, step-by-step directions.", b: "A general overview that allows for your own interpretation.", type: 'S' }, // A=S
+                    { q: "In a debate, you are persuaded by:", a: "A logical and well-reasonsed argument.", b: "A passionate and value-driven plea.", type: 'T' },
+                    { q: "Deadlines are generally:", a: "Important motivators you take seriously.", b: "Flexible guidelines you meet with a burst of energy.", type: 'J' },
+                    { q: "You are more likely to trust:", a: "Your direct experiences and observations.", b: "Your intuition and 'gut feelings.'", type: 'S' }, // A=S
+                    { q: "When working on a team, you are more concerned with:", a: "Achieving the goal efficiently and logically.", b: "Maintaining harmony and positive relationships.", type: 'T' }, // A=T
+                    { q: "Your personal space is usually:", a: "Organized and tidy.", b: "A bit cluttered with ongoing projects.", type: 'J' },
+                    { q: "When you communicate, you tend to be more:", a: "Expressive and talkative.", b: "Contained and a better listener.", type: 'E' },
+                ],
+                results: {
+                    "ISTJ": { title: "The Inspector", desc: "Practical, fact-minded, and responsible. You are dependable and have a clear idea of how things should be." },
+                    "ISFJ": { title: "The Protector", desc: "Warm, considerate, and dedicated. You are loyal and committed to protecting the people and values you care about." },
+                    "INFJ": { title: "The Advocate", desc: "Quietly intense and visionary. You seek meaning and connection and have a strong sense of idealism." },
+                    "INTJ": { title: "The Architect", desc: "Strategic, logical, and independent. You have a plan for everything and are driven to optimize systems." },
+                    "ISTP": { title: "The Crafter", desc: "Observant, cool-headed, and hands-on. You are a natural troubleshooter who loves to understand how things work." },
+                    "ISFP": { title: "The Artist", desc: "Flexible, charming, and cooperative. You are sensitive to others and live in the present moment, seeking beauty." },
+                    "INFP": { title: "The Mediator", desc: "Idealistic, empathetic, and value-driven. You seek to understand yourself and others, driven by a desire for harmony." },
+                    "INTP": { title: "The Logician", desc: "Insatiably curious and logical. You are an independent thinker who loves to analyze systems and solve complex problems." },
+                    "ESTP": { title: "The Dynamo", desc: "Energetic, action-oriented, and perceptive. You are a 'doer' who loves to solve problems on the fly." },
+                    "ESFP": { title: "The Performer", desc: "Spontaneous, enthusiastic, and fun-loving. You love people and new experiences, bringing energy to any group." },
+                    "ENFP": { title: "The Champion", desc: "Imaginative, empathetic, and outgoing. You are a possibilities-person who loves connecting with people and ideas." },
+                    "ENTP": { title: "The Debater", desc: "Quick, clever, and intellectually curious. You love a good mental spar and enjoy exploring all sides of an argument." },
+                    "ESTJ": { title: "The Supervisor", desc: "Organized, efficient, and direct. You are a natural leader who loves to manage people and projects." },
+                    "ESFJ": { title: "The Provider", desc: "Caring, sociable, and popular. You are highly attuned to others' needs and enjoy creating a harmonious environment." },
+                    "ENFJ": { title: "The Giver", desc: "Charismatic, inspiring, and compassionate. You are a natural leader who seeks to motivate and guide others." },
+                    "ENTJ": { title: "The Commander", desc: "Decisive, strong-willed, and strategic. You are a bold leader who sees challenges as opportunities to achieve." }
+                }
+            },
+
+            // --- CliftonStrengths (Inspired) ---
+            strengths: {
+                title: "CliftonStrengths (Inspired)",
+                description: "This 28-question quiz, inspired by Gallup's tool, helps identify your potential top 'talent themes.' This can reveal why you're drawn to challenges like P90X or soccer.",
+                questions: [
+                    { q: "I am most energized by:", a: "The challenge of building something new from scratch.", b: "Analyzing and fixing a broken system.", themes: { a: 'Ideation', b: 'Restorative' } },
+                    { q: "I am more recognized for:", a: "My ability to put complex thoughts into clear words.", b: "My ability to stay calm and adapt when things go wrong.", themes: { a: 'Communication', b: 'Adaptability' } },
+                    { q: "To understand the present, I am more inclined to:", a: "Look back at the history and context.", b: "Imagine the future possibilities.", themes: { a: 'Context', b: 'Futuristic' } },
+                    { q: "I feel most successful when I:", a: "Help someone with raw potential grow significantly.", b: "Help an already talented person achieve true excellence.", themes: { a: 'Developer', b: 'Maximizer' } },
+                    { q: "My internal drive comes from:", a: "An inner motor that pushes me to be productive every day.", b: "A deep-seated set of core values that guide me.", themes: { a: 'Achiever', b: 'Belief' } },
+                    { q: "In a group discussion, I tend to:", a: "Take charge and make a decision to move forward.", b: "Ensure everyone feels included and has a chance to speak.", themes: { a: 'Command', b: 'Includer' } },
+                    { q: "I derive more satisfaction from:", a: "The process of acquiring a new skill or knowledge.", b: "The tangible accomplishment of completing a goal.", themes: { a: 'Learner', b: 'Achiever' } },
+                    { q: "My social life is better when I:", a: "Have the excitement of meeting new people.", b: "Have the comfort of my existing, close relationships.", themes: { a: 'Woo', b: 'Relator' } },
+                    { q: "Which sounds more like you?", a: "I am a collector of information, facts, or ideas.", b: "I am a brainstormer who loves to connect ideas.", themes: { a: 'Input', b: 'Ideation' } },
+                    { q: "When given a task, I am more likely to:", a: "Take complete psychological ownership; it will be done.", b: "Figure out how to coordinate all the moving parts.", themes: { a: 'Responsibility', b: 'Arranger' } },
+                    { q: "I am at my best when I:", a: "Have a clear goal and can focus without distractions.", b: "Am free to juggle multiple tasks and projects at once.", themes: { a: 'Focus', b: 'Adaptability' } },
+                    { q: "I believe that:", a: "At our core, every person is connected.", b: "At our core, every person is a unique individual.", themes: { a: 'Connectedness', b: 'Individualization' } },
+                    { q: "My natural instinct in a competitive situation is to:", a: "Measure my performance against others and push to win.", b: "Find a way for all parties to agree and reduce conflict.", themes: { a: 'Competition', b: 'Harmony' } },
+                    { q: "I am most energized by:", a: "The moment of 'Go!'; I love starting new things.", b: "The moment of 'Pause'; I need to think before acting.", themes: { a: 'Activator', b: 'Deliberative' } },
+                    { q: "I trust my:", a: "Confident intuition and self-assurance.", b: "Careful analysis and objective data.", themes: { a: 'Self-Assurance', b: 'Analytical' } },
+                    { q: "I am known for being:", a: "A very disciplined person who loves routines.", b: "A very adaptable person who loves to 'go with the flow.'", themes: { a: 'Discipline', b: 'Adaptability' } },
+                    { q: "When starting a project, I need to know:", a: "What are the objective facts and data?", b: "Who are the people involved and what are they good at?", themes: { a: 'Analytical', b: 'Individualization' } },
+                    { q: "I am more of a:", a: "Strategic thinker who can quickly spot patterns and find the best path.", b: "Deliberate thinker who carefully evaluates all risks.", themes: { a: 'Strategic', b: 'Deliberative' } },
+                    { q: "In a new group, I am more likely to:", a: "Seek out people I don't know to bring them into the circle.", b: "Gravitate toward people I already know.", themes: { a: 'Includer', b: 'Relator' } },
+                    { q: "Others would say I am good at:", a: "Motivating people with a positive vision.", b: "Keeping things fair and ensuring everyone is treated the same.", themes: { a: 'Positivity', b: 'Consistency' } },
+                    { q: "I feel a strong pull to:", a: "Make my mark and be recognized for my contributions.", b: "Let my work speak for itself, regardless of credit.", themes: { a: 'Significance', b: 'Responsibility' } },
+                    { q: "When making an important decision, I:", a: "Prefer to think it through alone in a quiet space.", b: "Prefer to talk it through with a trusted friend.", themes: { a: 'Intellection', b: 'Communication' } },
+                    { q: "I am naturally gifted at:", a: "Fixing things, whether it's a process or an argument.", b: "Organizing things, whether it's an event or a team.", themes: { a: 'Restorative', b: 'Arranger' } },
+                    { q: "I am more energized by a vision of the:", a: "Distant future, five or ten years from now.", b: "Immediate future, focusing on the next few months.", themes: { a: 'Futuristic', b: 'Focus' } },
+                    { q: "When approaching a problem, I tend to:", a: "Break it down into logical parts and analyze the data.", b: "Trust my intuition about the situation.", themes: { a: 'Analytical', b: 'Self-Assurance' } },
+                    { q: "I am most comfortable when:", a: "I'm on a team where everyone gets along.", b: "I'm on a team where the best ideas win, even if it causes debate.", themes: { a: 'Harmony', b: 'Command' } },
+                    { q: "My mind feels most active when I am:", a: "Generating a wide range of new, exciting ideas.", b: "Following a structured process to achieve an outcome.", themes: { a: 'Ideation', b: 'Discipline' } },
+                    { q: "I get the most joy from:", a: "Seeing a person I've mentored succeed and grow.", b: "Seeing a plan I've created come together perfectly.", themes: { a: 'Developer', b: 'Arranger' } }
+                ],
+                themes: {
+                    "Achiever": "You have a great deal of stamina and work hard. You take great satisfaction from being busy and productive.",
+                    "Activator": "You can make things happen by turning thoughts into action. You are often impatient.",
+                    "Adaptability": "You prefer to 'go with the flow.' You tend to be a 'now' person who takes things as they come.",
+                    "Analytical": "You search for reasons and causes. You have the ability to think about all the factors that might affect a situation.",
+                    "Arranger": "You can organize, but you also have a flexibility that complements this ability. You like to figure out how all of the pieces and resources can be arranged for maximum productivity.",
+                    "Belief": "You have certain core values that are unchanging. Out of these values emerges a defined purpose for your life.",
+                    "Command": "You have presence. You can take control of a situation and make decisions.",
+                    "Communication": "You generally find it easy to put your thoughts into words. You are a good conversationalist and presenter.",
+                    "Competition": "You measure your progress against the performance of others. You strive to win first place and revel in contests.",
+                    "Connectedness": "You have faith in the links between all things. You believe there are few coincidences and that almost every event has a reason.",
+                    "Consistency": "You are keenly aware of the need to treat people the same. You try to treat everyone in the world with consistency.",
+                    "Context": "You enjoy thinking about the past. You understand the present by researching its history.",
+                    "Deliberative": "You are best described by the serious care you take in making decisions or choices. You anticipate obstacles.",
+                    "Developer": "You recognize and cultivate the potential in others. You spot the signs of each small improvement and derive satisfaction from these improvements.",
+                    "Discipline": "You enjoy routine and structure. Your world is best described by the order you create.",
+                    "Empathy": "You can sense the feelings of other people by imagining yourself in others' lives or others' situations.",
+                    "Focus": "You can take a direction, follow through, and make the corrections necessary to stay on track. You prioritize, then act.",
+                    "Futuristic": "You are inspired by the future and what could be. You inspire others with your visions of the future.",
+                    "Harmony": "You look for consensus. You don't enjoy conflict; rather, you seek areas of agreement.",
+                    "Ideation": "You are fascinated by ideas. You are able to find connections between seemingly disparate phenomena.",
+                    "Includer": "You are accepting of others. You show awareness of those who feel left out, and make an effort to include them.",
+                    "Individualization": "You are intrigued with the unique qualities of each person. You have a gift for figuring out how people who are different can work together productively.",
+                    "Input": "You have a craving to know more. Often you like to collect and archive all kinds of information.",
+                    "Intellection": "You are characterized by your intellectual activity. You are introspective and appreciate intellectual discussions.",
+                    "Learner": "You have a great desire to learn and want to continuously improve. The process of learning, rather than the outcome, excites you.",
+                    "Maximizer": "You focus on strengths as a way to stimulate personal and group excellence. You seek to transform something strong into something superb.",
+                    "Positivity": "You have an enthusiasm that is contagious. You are upbeat and can get others excited about what they are going to do.",
+                    "Relator": "You enjoy close relationships with others. You find deep satisfaction in working hard with friends to achieve a goal.",
+                    "Responsibility": "You take psychological ownership of what you say you will do. You are committed to stable values such as honesty and loyalty.",
+                    "Restorative": "You are adept at dealing with problems. You are good at figuring out what is wrong and resolving it.",
+                    "Self-Assurance": "You feel confident in your ability to manage your own life. You have an inner compass that gives you confidence that your decisions are right.",
+                    "Significance": "You want to be very important in the eyes of others. You are independent and want to be recognized.",
+                    "Strategic": "You create alternative ways to proceed.Faced with any given scenario, you can quickly spot the relevant patterns and issues.",
+                    "Woo": "You love the challenge of meeting new people and winning them over. You derive satisfaction from breaking the ice and making a connection."
+                }
+            },
+
+            // --- Attachment Style ---
+            attachment: {
+                title: "Attachment Style",
+                description: "This 16-question quiz explores your patterns of behavior and connection in your close, romantic relationships.",
+                type: 'scale', // Indicates a 1-5 scale
+                questions: [
+                    { q: "I find it relatively easy to get emotionally close to my partner.", type: 'Secure', score: 1 },
+                    { q: "I often worry that my partner won't want to stay with me.", type: 'Anxious', score: 1 },
+                    { q: "I find it difficult to depend on others completely.", type: 'Dismissive', score: 1 },
+                    { q: "I'm comfortable being vulnerable with a partner.", type: 'Secure', score: 1 },
+                    { q: "I need a lot of reassurance that my partner loves and values me.", type: 'Anxious', score: 1 },
+                    { q: "I feel my best when I am self-sufficient and independent.", type: 'Dismissive', score: 1 },
+                    { q: "When a partner gets too close, I feel smothered and want to pull away.", type: 'Dismissive', score: 1 },
+                    { q: "I really want to be emotionally close, but I find it hard to trust others.", type: 'Fearful', score: 1 },
+                    { q: "I don't worry often about being abandoned or left.", type: 'Secure', score: 1 },
+                    { q: "I find that my partners often want more closeness than I am comfortable giving.", type: 'Dismissive', score: 1 },
+                    { q: "I worry that if I let myself get too close, I'll just end up getting hurt.", type: 'Fearful', score: 1 },
+                    { q: "My desire for intimacy sometimes feels like it scares people away.", type: 'Anxious', score: 1 },
+                    { q: "I'm comfortable with my partner depending on me, and me on them.", type: 'Secure', score: 1 },
+                    { q: "My feelings are confusing—I want closeness, then I need to pull away.", type: 'Fearful', score: 1 },
+                    { q: "When I'm in a conflict, my first instinct is to shut down and withdraw.", type: 'Dismissive', score: 1 },
+                    { q: "It takes me a long time to feel like I can fully relax and trust a partner.", type: 'Fearful', score: 1 },
+                ],
+                results: {
+                    "Secure": { title: "Secure Attachment", desc: "You are comfortable with intimacy and are not worried about rejection or being smothered. You find it relatively easy to get close to others and are comfortable depending on them and having them depend on you. You're able to balance closeness and independence." },
+                    "Anxious": { title: "Anxious-Preoccupied Attachment", desc: "You crave closeness and intimacy and are highly attuned to your relationship. However, you often worry about your partner's love and fear rejection. This can lead to a need for frequent reassurance and a feeling of being 'needy' or 'clingy'." },
+                    "Dismissive": { title: "Dismissive-Avoidant Attachment", desc: "You are highly independent and self-sufficient. You see intimacy as a threat to your freedom and tend to suppress your feelings. When faced with conflict or emotional closeness, your instinct is to pull away, shut down, and handle things on your own." },
+                    "Fearful": { title: "Fearful-Avoidant (Disorganized) Attachment", desc: "You experience a conflict between a strong desire for closeness and a deep-seated fear of getting hurt. You may find yourself in a 'push-pull' dynamic—craving intimacy one moment and then feeling overwhelmed and pulling away the next. Trust is very difficult for you." }
+                }
+            },
+
+            // --- Big Five (OCEAN) ---
+            bigfive: {
+                title: "Big Five (OCEAN)",
+                description: "The most scientifically validated personality model, this quiz scores you on five key spectrums: Openness, Conscientiousness, Extraversion, Agreeableness, and Neuroticism.",
+                type: 'scale',
+                questions: [
+                    { q: "I am the life of the party.", trait: 'E', score: 1 },
+                    { q: "I am always prepared.", trait: 'C', score: 1 },
+                    { q: "I get stressed out easily.", trait: 'N', score: 1 },
+                    { q: "I have a rich vocabulary.", trait: 'O', score: 1 },
+                    { q: "I am not interested in other people's problems.", trait: 'A', score: -1 }, // Reverse
+                    { q: "I leave my belongings around.", trait: 'C', score: -1 }, // Reverse
+                    { q: "I feel comfortable around people.", trait: 'E', score: 1 },
+                    { q: "I am interested in abstract ideas.", trait: 'O', score: 1 },
+                    { q: "I insult people.", trait: 'A', score: -1 }, // Reverse
+                    { q: "I worry about things.", trait: 'N', score: 1 },
+                    { q: "I don't talk a lot.", trait: 'E', score: -1 }, // Reverse
+                    { q: "I have a vivid imagination.", trait: 'O', score: 1 },
+                    { q: "I sympathize with others' feelings.", trait: 'A', score: 1 },
+                    { q: "I pay attention to details.", trait: 'C', score: 1 },
+                    { q: "I am relaxed most of the time.", trait: 'N', score: -1 }, // Reverse
+                    { q: "I keep in the background.", trait: 'E', score: -1 }, // Reverse
+                    { q: "I make a mess of things.", trait: 'C', score: -1 }, // Reverse
+                    { q: "I seldom feel blue.", trait: 'N', score: -1 }, // Reverse
+                    { q: "I am not interested in abstract ideas.", trait: 'O', score: -1 }, // Reverse
+                    { q: "I feel others' emotions.", trait: 'A', score: 1 },
+                ],
+                results: {
+                    "O": {
+                        "High": { title: "High Openness", desc: "You are curious, imaginative, and open to new ideas and experiences. You appreciate art, adventure, and abstract concepts." },
+                        "Low": { title: "Low Openness", desc: "You are practical, conventional, and prefer routine. You are more comfortable with the familiar and straightforward." }
+                    },
+                    "C": {
+                        "High": { title: "High Conscientiousness", desc: "You are organized, disciplined, and dependable. You are a planner and think carefully before acting." },
+                        "Low": { title: "Low Conscientiousness", desc: "You are easy-going, spontaneous, and flexible. You can be disorganized and prefer a less structured approach." }
+                    },
+                    "E": {
+                        "High": { title: "High Extraversion", desc: "You are outgoing, energetic, and sociable. You draw energy from being around other people." },
+                        "Low": { title: "Low Extraversion (Introversion)", desc: "You are reserved, solitary, and thoughtful. You draw energy from quiet time alone." }
+                    },
+                    "A": {
+                        "High": { title: "High Agreeableness", desc: "You are compassionate, cooperative, and trusting. You are good-natured and value getting along with others." },
+                        "Low": { title: "Low Agreeableness", desc: "You are analytical, detached, and can be competitive or skeptical. You are less concerned with pleasing others." }
+                    },
+                    "N": {
+                        "High": { title: "High Neuroticism", desc: "You are sensitive and prone to experiencing negative emotions like anxiety, stress, or sadness. You may be reactive to stress." },
+                        "Low": { title: "Low Neuroticism (High Emotional Stability)", desc: "You are calm, emotionally stable, and resilient. You are less prone to worry and can handle stress well." }
+                    }
+                }
+            },
+
+            // --- Enneagram ---
+            enneagram: {
+                title: "Enneagram",
+                description: "This 18-question quiz helps you discover your primary Enneagram type, which describes your core motivations, fears, and desires.",
+                questions: [
+                    { q: "I am more driven by:", a: "My need to be perfect and good.", b: "My need to be helpful to others.", types: { a: 1, b: 2 } },
+                    { q: "I am more driven by:", a: "My need to be successful and admired.", b: "My need to be unique and authentic.", types: { a: 3, b: 4 } },
+                    { q: "I am more driven by:", a: "My need to be competent and knowledgeable.", b: "My need to be secure and supported.", types: { a: 5, b: 6 } },
+                    { q: "I am more driven by:", a: "My need to be happy and avoid pain.", b: "My need to be strong and in control.", types: { a: 7, b: 8 } },
+                    { q: "I am more driven by:", a: "My need to be at peace and avoid conflict.", b: "My need to be perfect and good.", types: { a: 9, b: 1 } },
+                    { q: "I am more driven by:", a: "My need to be helpful to others.", b: "My need to be successful and admired.", types: { a: 2, b: 3 } },
+                    { q: "I am more driven by:", a: "My need to be unique and authentic.", b: "My need to be competent and knowledgeable.", types: { a: 4, b: 5 } },
+                    { q: "I am more driven by:", a: "My need to be secure and supported.", b: "My need to be happy and avoid pain.", types: { a: 6, b: 7 } },
+                    { q: "I am more driven by:", a: "My need to be strong and in control.", b: "My need to be at peace and avoid conflict.", types: { a: 8, b: 9 } },
+                    { q: "My biggest fear is:", a: "Being defective or morally corrupt.", b: "Being unwanted or unloved.", types: { a: 1, b: 2 } },
+                    { q: "My biggest fear is:", a: "Being worthless or a failure.", b: "Having no unique identity or significance.", types: { a: 3, b: 4 } },
+                    { q: "My biggest fear is:", a: "Being helpless, incapable, or overwhelmed.", b: "Being without support, guidance, or security.", types: { a: 5, b: 6 } },
+                    { q: "My biggest fear is:", a: "Being trapped in pain or deprivation.", b: "Being controlled or harmed by others.", types: { a: 7, b: 8 } },
+                    { q: "My biggest fear is:", a: "Loss of connection, or fragmentation.", b: "Being defective or morally corrupt.", types: { a: 9, b: 1 } },
+                    { q: "My biggest fear is:", a: "Being unwanted or unloved.", b: "Being worthless or a failure.", types: { a: 2, b: 3 } },
+                    { q: "My biggest fear is:", a: "Having no unique identity or significance.", b: "Being helpless, incapable, or overwhelmed.", types: { a: 4, b: 5 } },
+                    { q: "My biggest fear is:", a: "Being without support, guidance, or security.", b: "Being trapped in pain or deprivation.", types: { a: 6, b: 7 } },
+                    { q: "My biggest fear is:", a: "Being controlled or harmed by others.", b: "Loss of connection, or fragmentation.", types: { a: 8, b: 9 } },
+                ],
+                results: {
+                    1: { title: "Type 1: The Reformer", center: "The Gut/Body Center", desc: "You are principled, purposeful, and self-controlled. You are driven by a need to be good and right, and your core fear is being corrupt or defective." },
+                    2: { title: "Type 2: The Helper", center: "The Heart/Feeling Center", desc: "You are generous, demonstrative, and people-pleasing. You are driven by a need to be loved and wanted, and your core fear is being unwanted." },
+                    3: { title: "Type 3: The Achiever", center: "The Heart/Feeling Center", desc: "You are adaptable, success-oriented, and image-conscious. You are driven by a need to be valuable and worthwhile, and your core fear is being worthless." },
+                    4: { title: "Type 4: The Individualist", center: "The Heart/Feeling Center", desc: "You are expressive, dramatic, and self-absorbed. You are driven by a need to be unique and authentic, and your core fear is having no identity." },
+                    5: { title: "Type 5: The Investigator", center: "The Head/Thinking Center", desc: "You are perceptive, innovative, and secretive. You are driven by a need to be competent and capable, and your core fear is being helpless or incapable." },
+                    6: { title: "Type 6: The Loyalist", center: "The Head/Thinking Center", desc: "You are engaging, responsible, and anxious. You are driven by a need for security and support, and your core fear is being without guidance." },
+                    7: { title: "Type 7: The Enthusiast", center: "The Head/Thinking Center", desc: "You are spontaneous, versatile, and acquisitive. You are driven by a need to be happy and avoid pain, and your core fear is being trapped in deprivation." },
+                    8: { title: "Type 8: The Challenger", center: "The Gut/Body Center", desc: "You are self-confident, decisive, and willful. You are driven by a need to be in control and avoid weakness, and your core fear is being controlled by others." },
+                    9: { title: "Type 9: The Peacemaker", center: "The Gut/Body Center", desc: "You are receptive, reassuring, and agreeable. You are driven by a need for peace and harmony, and your core fear is loss of connection or fragmentation." }
+                }
+            },
+
+            // --- Love Languages ---
+            lovelanguages: {
+                title: "The Five Love Languages",
+                description: "This 15-question quiz helps you discover your primary 'Love Language'—the way you prefer to express and receive affection.",
+                questions: [
+                    { q: "It's more meaningful to me when:", a: "My partner says, 'I love you.'", b: "My partner gives me a hug.", types: { a: 'Words', b: 'Touch' } },
+                    { q: "It's more meaningful to me when:", a: "We spend an uninterrupted evening together.", b: "My partner helps me with my chores.", types: { a: 'Time', b: 'Acts' } },
+                    { q: "It's more meaningful to me when:", a: "I receive an unexpected gift from my partner.", b: "My partner and I are just 'hanging out' together.", types: { a: 'Gifts', b: 'Time' } },
+                    { q: "It's more meaningful to me when:", a: "My partner runs an errand for me.", b: "My partner holds my hand.", types: { a: 'Acts', b: 'Touch' } },
+                    { q: "It's more meaningful to me when:", a: "My partner gives me a thoughtful gift.", b: "I hear my partner compliment me.", types: { a: 'Gifts', b: 'Words' } },
+                    { q: "It's more meaningful to me when:", a: "I can just sit near my partner.", b: "My partner tells me I'm appreciated.", types: { a: 'Time', b: 'Words' } },
+                    { q: "It's more meaningful to me when:", a: "My partner gives me a high-five or a pat on the back.", b: "I get a gift from my partner.", types: { a: 'Touch', b: 'Gifts' } },
+                    { q: "It's more meaningful to me when:", a: "My partner helps me with a project.", b: "My partner tells me they are proud of me.", types: { a: 'Acts', b: 'Words' } },
+                    { q: "It's more meaningful to me when:", a: "We have a focused, one-on-one conversation.", b: "My partner and I kiss or embrace.", types: { a: 'Time', b: 'Touch' } },
+                    { q: "It's more meaningful to me when:", a: "My partner does something for me without being asked.", b: "I receive a gift that shows my partner was thinking of me.", types: { a: 'Acts', b: 'Gifts' } },
+                    { q: "It's more meaningful to me when:", a: "My partner praises me for something I did.", b: "We can just be together, phones put away.", types: { a: 'Words', b: 'Time' } },
+                    { q: "It's more meaningful to me when:", a: "My partner helps me when I'm tired.", b: "My partner puts their arm around me.", types: { a: 'Acts', b: 'Touch' } },
+                    { q: "It's more meaningful to me when:", a: "My partner celebrates my birthday with a special gift.", b: "My partner celebrates my birthday with a special, shared activity.", types: { a: 'Gifts', b: 'Time' } },
+                    { q: "It's more meaningful to me when:", a: "My partner helps me with a task I dislike.", b: "I hear my partner say something kind about me to someone else.", types: { a: 'Acts', b: 'Words' } },
+                    { q: "It's more meaningful to me when:", a: "We are physically intimate.", b: "I get a thoughtful 'just because' gift.", types: { a: 'Touch', b: 'Gifts' } },
+                ],
+                results: {
+                    "Words": { title: "Words of Affirmation", desc: "You feel loved and valued when you hear positive, affirming, and kind words. Compliments, 'I love yous,' and verbal encouragement mean the world to you. Negative or insulating words cut you deeply." },
+                    "Acts": { title: "Acts of Service", desc: "For you, actions speak louder than words. You feel loved when your partner does things for you to lighten your load, like running an errand, doing chores, or helping with a project. Laziness or broken commitments feel like rejection." },
+                    "Gifts": { title: "Receiving Gifts", desc: "You feel loved when you receive thoughtful, tangible gifts. It's not about the monetary value, but the thought and effort behind the gift. A missed birthday or a thoughtless gift is deeply disappointing." },
+                    "Time": { title: "Quality Time", desc: "You feel loved when your partner gives you their undivided attention. This means putting away phones, making eye contact, and having quality conversations. Distractions or postponed dates make you feel undervalued." },
+                    "Touch": { title: "Physical Touch", desc: "You feel loved through physical affection. Hugs, holding hands, a pat on the back, and other forms of physical contact are your primary emotional connectors. Physical distance or neglect can be very hurtful." }
+                }
+            },
+
+            // --- DISC Assessment ---
+            disc: {
+                title: "DISC Assessment",
+                description: "This 12-question quiz explores your workplace personality based on four key traits: Dominance (D), Influence (I), Steadiness (S), and Conscientiousness (C).",
+                questions: [
+                    { q: "When approaching a problem, I tend to be:", a: "Direct and assertive.", b: "Enthusiastic and optimistic.", types: { a: 'D', b: 'I' } },
+                    { q: "I am more comfortable with:", a: "A stable, predictable environment.", b: "A precise, accurate, and orderly environment.", types: { a: 'S', b: 'C' } },
+                    { q: "People would describe me as:", a: "Forceful and results-oriented.", b: "Systematic and detail-oriented.", types: { a: 'D', b: 'C' } },
+                    { q: "I prefer to:", a: "Inspire and persuade others.", b: "Be patient and supportive of others.", types: { a: 'I', b: 'S' } },
+                    { q: "My biggest fear in a project is:", a: "Losing control of the situation.", b: "Being in a chaotic or messy environment.", types: { a: 'D', b: 'C' } }, // Corrected 'S' to 'b'
+                    { q: "I am at my best when I can:", a: "Interact with people and share ideas.", b: "Ensure accuracy and quality.", types: { a: 'I', b: 'C' } },
+                    { q: "I am most motivated by:", a: "New challenges and the opportunity to win.", b: "A secure environment where I can be helpful.", types: { a: 'D', b: 'S' } },
+                    { q: "I would rather be:", a: "Popular and well-liked.", b: "Correct and precise.", types: { a: 'I', b: 'C' } },
+                    { q: "In a team, I am the one who:", a: "Keeps the peace and builds harmony.", b: "Pushes the team to get results.", types: { a: 'S', b: 'D' } },
+                    { q: "I am known for being:", a: "Outgoing and talkative.", b: "Careful and analytical.", types: { a: 'I', b: 'C' } },
+                    { q: "I value:", a: "Logic and objective standards.", b: "Cooperation and team-work.", types: { a: 'C', b: 'S' } },
+                    { q: "I am more:", a: "Sociable and trusting.", b: "Calm and consistent.", types: { a: 'I', b: 'S' } },
+                ],
+                results: {
+                    "D": { title: "D - Dominance", desc: "You are direct, decisive, and results-oriented. You thrive on challenges, take charge, and are focused on achieving your goals. You can be seen as assertive, competitive, and strong-willed." },
+                    "I": { title: "I - Influence", desc: "You are enthusiastic, persuasive, and people-oriented. You are outgoing, optimistic, and love to collaborate. You are skilled at motivating others and enjoy being in social, interactive environments." },
+                    "S": { title: "S - Steadiness", desc: "You are calm, patient, and dependable. You are an excellent listener and value stability, cooperation, and security. You are a loyal team member who works to create a harmonious environment." },
+                    "C": { title: "C - Conscientiousness", desc: "You are analytical, precise, and quality-focused. You value accuracy, order, and following the rules. You are a systematic problem-solver who ensures that work is done correctly." }
+                }
+            },
+
+            // --- Grit Scale ---
+            grit: {
+                title: "The Grit Scale",
+                description: "Based on Dr. Angela Duckworth's research, this 10-question quiz measures your level of 'Grit'—your passion and perseverance for long-term goals.",
+                type: 'scale',
+                questions: [
+                    { q: "I am a hard worker.", type: 'Grit', score: 1 },
+                    { q: "New ideas and projects sometimes distract me from previous ones.", type: 'Grit', score: -1 }, // Reverse
+                    { q: "I have overcome setbacks to conquer an important challenge.", type: 'Grit', score: 1 },
+                    { q: "My interests change from year to year.", type: 'Grit', score: -1 }, // Reverse
+                    { q: "I finish whatever I begin.", type: 'Grit', score: 1 },
+                    { q: "Setbacks don't discourage me.", type: 'Grit', score: 1 },
+                    { q: "I have been obsessed with a certain idea or project for a short time but later lost interest.", type: 'Grit', score: -1 }, // Reverse
+                    { q: "I am diligent.", type: 'Grit', score: 1 },
+                    { q: "I have difficulty maintaining my focus on projects that take more than a few months to complete.", type: 'Grit', score: -1 }, // Reverse
+                    { q: "I am confident in my ability to achieve my long-term goals.", type: 'Grit', score: 1 },
+                ],
+                results: {
+                    "High": { title: "High Grit", desc: "You demonstrate a high level of passion and perseverance. You are diligent, resilient, and dedicated to your long-term goals. Setbacks don't easily discourage you, and you are excellent at finishing what you start." },
+                    "Medium": { title: "Medium Grit", desc: "You have a solid foundation of grit. You are generally hardworking and can stick with goals, but you might occasionally get distracted by new ideas or discouraged by significant setbacks. You have a good balance but can cultivate even more focus." },
+                    "Low": { title: "Developing Grit", desc: "Your score suggests you may be exploring your passions or that you tend to get sidetracked from long-term projects. You might change interests frequently or find it challenging to push through major obstacles. This is an opportunity to focus on building consistency." }
+                }
+            },
+
+            // --- Multiple Intelligences ---
+            multi_intel: {
+                title: "Multiple Intelligences",
+                description: "Discover your strongest areas of intelligence based on Howard Gardner's theory ('word smart', 'body smart', etc.).",
+                type: 'scale',
+                questions: [
+                    { q: "I enjoy writing and have a good vocabulary.", type: 'Linguistic' },
+                    { q: "I am good at explaining things to others.", type: 'Linguistic' },
+                    { q: "I am drawn to puzzles, logic problems, and strategy games.", type: 'Logical' },
+                    { q: "I like to find patterns and analyze data.", type: 'Logical' },
+                    { q: "I have a good sense of direction and can read maps easily.", type: 'Spatial' },
+                    { q: "I often visualize things in my mind to understand them.", type: 'Spatial' },
+                    { q: "I am coordinated and good at sports or hands-on activities (like P90X or soccer).", type: 'Bodily' },
+                    { q: "I learn best by 'doing' and moving.", type: 'Bodily' },
+                    { q: "I have a good sense of rhythm and can easily remember melodies.", type: 'Musical' },
+                    { q: "I often find myself tapping or humming along to music.", type: 'Musical' },
+                    { q: "I am good at sensing what others are feeling.", type: 'Interpersonal' },
+                    { q: "I enjoy collaborating in a group and am a good listener.", type: 'Interpersonal' },
+                    { q: "I am very self-aware and understand my own strengths and weaknesses.", type: 'Intrapersonal' },
+                    { q: "I value quiet time for reflection and self-analysis.", type: 'Intrapersonal' },
+                    { q: "I feel a strong connection to nature and the outdoors.", type: 'Naturalist' },
+                    { q: "I am good at categorizing and noticing details in my environment.", type: 'Naturalist' },
+                ],
+                results: {
+                    "Linguistic": { title: "Linguistic (Word Smart)", desc: "You are skilled with words, language, and writing." },
+                    "Logical": { title: "Logical-Mathematical (Number Smart)", desc: "You are skilled at reasoning, logic, and working with numbers and patterns." },
+                    "Spatial": { title: "Spatial (Picture Smart)", desc: "You are skilled at visualizing the world in 3D and have a strong sense of space." },
+                    "Bodily": { title: "Bodily-Kinesthetic (Body Smart)", desc: "You are skilled at using your body, with strong motor control and physical coordination." },
+                    "Musical": { title: "Musical (Music Smart)", desc: "You are skilled at sensing rhythm, pitch, and melody." },
+                    "Interpersonal": { title: "Interpersonal (People Smart)", desc: "You are skilled at understanding and interacting with other people." },
+                    "Intrapersonal": { title: "Intrapersonal (Self Smart)", desc: "You are skilled at understanding your own feelings, thoughts, and motivations." },
+                    "Naturalist": { title: "Naturalist (Nature Smart)", desc: "You are skilled at connecting with nature and observing the natural world." }
+                }
+            },
+
+            // --- Emotional Intelligence (EQ) ---
+            eq: {
+                title: "Emotional Intelligence (EQ)",
+                description: "Measure your ability to perceive, understand, and manage your own emotions and those of others.",
+                type: 'scale',
+                questions: [
+                    { q: "I can name my own emotions as I am feeling them.", type: 'EQ', score: 1 },
+                    { q: "I find it hard to calm myself down when I'm upset.", type: 'EQ', score: -1 }, // Reverse
+                    { q: "I am good at reading other people's body language and non-verbal cues.", type: 'EQ', score: 1 },
+                    { q: "I often act on impulse without thinking about the consequences.", type: 'EQ', score: -1 }, // Reverse
+                    { q: "I am motivated to achieve my goals, even when it's difficult.", type: 'EQ', score: 1 },
+                    { q: "I am not very good at understanding other people's perspectives.", type: 'EQ', score: -1 }, // Reverse
+                    { q: "I can manage my stress in a healthy way.", type: 'EQ', score: 1 },
+                    { q: "I am a good listener in conversations.", type: 'EQ', score: 1 },
+                    { q: "I find it difficult to say 'no' or set boundaries.", type: 'EQ', score: -1 }, // Reverse
+                    { q: "I can express my feelings clearly and constructively.", type: 'EQ', score: 1 },
+                ],
+                results: {
+                    "High": { title: "High Emotional Intelligence", desc: "You show a strong ability to understand and manage your own emotions, as well as perceive and influence the emotions of others. You are likely empathetic, self-aware, and socially adept." },
+                    "Medium": { title: "Medium Emotional Intelligence", desc: "You have a solid awareness of emotions, but may find certain areas challenging, such as managing stress or navigating complex social dynamics. This is a strong foundation to build upon." },
+                    "Low": { title: "Developing Emotional Intelligence", desc: "Your responses suggest you may find it challenging to identify your own feelings or understand others'. You might act impulsively or get overwhelmed by stress. This is a key area for personal growth." }
+                }
+            },
+
+            // --- Type A / B / C Personality ---
+            type_abc: {
+                title: "Type A / B / C Personality",
+                description: "Discover your dominant personality style (A, B, or C) and how you handle stress, work, and relationships.",
+                questions: [
+                    { q: "Which is more true for you?", a: "I am always in a hurry and feel pressured for time.", b: "I take my time and rarely feel rushed.", types: { a: 'A', b: 'B' } },
+                    { q: "In a conversation, I am more likely to:", a: "Interrupt or finish others' sentences.", b: "Listen patiently and let others finish.", types: { a: 'A', b: 'B' } },
+                    { q: "When facing a problem, I:", a: "Tackle it head-on immediately.", b: "Prefer to avoid conflict and hope it resolves itself.", types: { a: 'A', b: 'B' } },
+                    { q: "I am more of a:", a: "Perfectionist who needs things to be exact.", b: "Person who is happy with 'good enough'.", types: { a: 'C', b: 'B' } },
+                    { q: "When criticized, I tend to:", a: "Get defensive and argue back.", b: "Feel hurt and internalize it, but not show it.", types: { a: 'A', b: 'C' } },
+                    { q: "People would describe me as:", a: "Easy-going and hard to anger.", b: "Detail-oriented and cautious.", types: { a: 'B', b: 'C' } },
+                    { q: "I am more bothered by:", a: "Wasting time.", b: "Making a mistake.", types: { a: 'A', b: 'C' } },
+                    { q: "My biggest stressor is:", a: "Losing or failing.", b: "Being disliked or causing conflict.", types: { a: 'A', b: 'C' } },
+                    { q: "I am most comfortable when:", a: "Things are peaceful and harmonious.", b: "Things are orderly and correct.", types: { a: 'B', b: 'C' } },
+                    { q: "When it comes to work, I am:", a: "Highly ambitious and competitive.", b: "Relaxed and easy-going.", types: { a: 'A', b: 'B' } },
+                    { q: "When making a decision, I tend to:", a: "Be quick and decisive.", b: "Be slow, cautious, and worried about being wrong.", types: { a: 'A', b: 'C' } },
+                    { q: "In a group, I am more likely to be:", a: "The leader who takes charge.", b: "The peacemaker who wants everyone to get along.", types: { a: 'A', b: 'B' } },
+                    { q: "When I feel angry, I:", a: "Express it openly, sometimes aggressively.", b: "Keep it to myself and try to maintain harmony.", types: { a: 'A', b: 'C' } },
+                    { q: "I would rather be:", a: "Seen as successful.", b: "Seen as a good person.", types: { a: 'A', b: 'C' } },
+                    { q: "It's more important to be:", a: "Relaxed.", b: "Right.", types: { a: 'B', b: 'C' } },
+                ],
+                results: {
+                    "A": { title: "Type A Personality", desc: "You are driven, competitive, and ambitious. You are highly time-conscious and may feel impatient or stressed. You are a 'go-getter' who is focused on achievement, but can be prone to overwork and stress." },
+                    "B": { title: "Type B Personality", desc: "You are relaxed, patient, and easy-going. You are less stressed and more flexible than other types. You value experiences and relationships over a sense of urgency, and you are generally content and harmonious." },
+                    "C": { title: "Type C Personality", desc: "You are cautious, detail-oriented, and conscientious. You are a perfectionist who values accuracy and quality. You tend to be introverted, suppress your own emotions (especially anger), and avoid conflict to please others." }
+                }
+            },
+        };
+
+        // --- CALCULATION LOGIC ---
+        function calculateResults(testKey) {
+            const userAnswers = state.answers[testKey];
+            const quiz = quizzes[testKey];
+
+            switch (testKey) {
+                case 'mbti': {
+                    let scores = { E: 0, I: 0, S: 0, N: 0, T: 0, F: 0, J: 0, P: 0 };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = userAnswers[index];
+                        if (answer === 'A') {
+                            scores[q.type]++;
+                        } else if (answer === 'B') {
+                            const opposite = { E: 'I', I: 'E', S: 'N', N: 'S', T: 'F', F: 'T', J: 'P', P: 'J' }[q.type];
+                            scores[opposite]++;
+                        }
+                    });
+                    let result = "";
+                    result += (scores.E > scores.I) ? 'E' : 'I';
+                    result += (scores.S > scores.N) ? 'S' : 'N';
+                    result += (scores.T > scores.F) ? 'T' : 'F';
+                    result += (scores.J > scores.P) ? 'J' : 'P';
+                    state.results.mbti = result;
+                    break;
+                }
+
+                case 'strengths': {
+                    let themeCounts = {};
+                    quiz.questions.forEach((q, index) => {
+                        const answer = userAnswers[index];
+                        const theme = q.themes[answer.toLowerCase()];
+                        if (theme) {
+                            themeCounts[theme] = (themeCounts[theme] || 0) + 1;
+                        }
+                    });
+                    const sortedThemes = Object.entries(themeCounts)
+                        .sort(([, a], [, b]) => b - a)
+                        .slice(0, 5)
+                        .map(entry => entry[0]);
+                    state.results.strengths = sortedThemes;
+                    break;
+                }
+
+                case 'attachment': {
+                    let scores = { Secure: [], Anxious: [], Dismissive: [], Fearful: [] };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = parseInt(userAnswers[index]);
+                        if (q.score === 1) {
+                            scores[q.type].push(answer);
+                        } else if (q.score === -1) {
+                            scores[q.type].push(6 - answer); // Reverse score
+                        }
+                    });
+                    let averages = {};
+                    for (const type in scores) {
+                        if (scores[type].length > 0) {
+                            const sum = scores[type].reduce((a, b) => a + b, 0);
+                            averages[type] = sum / scores[type].length;
+                        } else { averages[type] = 0; }
+                    }
+                    const primaryStyle = Object.entries(averages)
+                        .sort(([, a], [, b]) => b - a)[0][0];
+                    state.results.attachment = { primary: primaryStyle, scores: averages };
+                    break;
+                }
+                
+                case 'bigfive': {
+                    let scores = { O: [], C: [], E: [], A: [], N: [] };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = parseInt(userAnswers[index]);
+                        let score = (q.score === 1) ? answer : (6 - answer);
+                        scores[q.trait].push(score);
+                    });
+                    let averages = {};
+                    for (const trait in scores) {
+                        const sum = scores[trait].reduce((a, b) => a + b, 0);
+                        const avg = sum / (scores[trait].length || 1);
+                        const percentage = Math.round(((avg - 1) / 4) * 100);
+                        averages[trait] = percentage;
+                    }
+                    state.results.bigfive = averages;
+                    break;
+                }
+
+                case 'enneagram': {
+                    let typeCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = userAnswers[index];
+                        const type = q.types[answer.toLowerCase()];
+                        typeCounts[type]++;
+                    });
+                    const primaryType = Object.entries(typeCounts)
+                        .sort(([, a], [, b]) => b - a)[0][0];
+                    state.results.enneagram = primaryType;
+                    break;
+                }
+
+                case 'lovelanguages': {
+                    let typeCounts = { Words: 0, Acts: 0, Gifts: 0, Time: 0, Touch: 0 };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = userAnswers[index];
+                        const typeKey = answer.toLowerCase();
+                        if (q.types[typeKey]) {
+                            let type = q.types[typeKey];
+                            if(type === 'GGifts') type = 'Gifts'; // Handle typo
+                            typeCounts[type] = (typeCounts[type] || 0) + 1;
+                        }
+                    });
+                    const sortedLanguages = Object.entries(typeCounts)
+                        .sort(([, a], [, b]) => b - a)
+                        .map(entry => ({ type: entry[0], score: entry[1] }));
+                    state.results.lovelanguages = sortedLanguages;
+                    break;
+                }
+
+                case 'disc': {
+                    let typeCounts = { D: 0, I: 0, S: 0, C: 0 };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = userAnswers[index];
+                        const type = q.types[answer.toLowerCase()];
+                        if(type) { typeCounts[type]++; }
+                    });
+                    const primaryType = Object.entries(typeCounts)
+                        .sort(([, a], [, b]) => b - a)[0][0];
+                    state.results.disc = { primary: primaryType, scores: typeCounts };
+                    break;
+                }
+
+                case 'grit': {
+                    let scores = [];
+                    quiz.questions.forEach((q, index) => {
+                        const answer = parseInt(userAnswers[index]);
+                        let score = (q.score === 1) ? answer : (6 - answer);
+                        scores.push(score);
+                    });
+                    const sum = scores.reduce((a, b) => a + b, 0);
+                    const avg = sum / (scores.length || 1);
+                    let resultCategory = "Medium";
+                    if (avg >= 4.0) { resultCategory = "High"; } 
+                    else if (avg < 3.0) { resultCategory = "Low"; }
+                    state.results.grit = { score: avg.toFixed(1), category: resultCategory };
+                    break;
+                }
+
+                case 'multi_intel': {
+                    let scores = {};
+                    Object.keys(quiz.results).forEach(key => { scores[key] = []; });
+                    quiz.questions.forEach((q, index) => {
+                        const answer = parseInt(userAnswers[index]);
+                        if (scores[q.type]) { scores[q.type].push(answer); }
+                    });
+                    let averages = {};
+                    for (const type in scores) {
+                        const sum = scores[type].reduce((a, b) => a + b, 0);
+                        averages[type] = sum / (scores[type].length || 1);
+                    }
+                    const sortedIntelligences = Object.entries(averages)
+                        .sort(([, a], [, b]) => b - a)
+                        .map(entry => entry[0]); // Just the keys
+                    state.results.multi_intel = sortedIntelligences;
+                    break;
+                }
+
+                case 'eq': {
+                    let scores = [];
+                    quiz.questions.forEach((q, index) => {
+                        const answer = parseInt(userAnswers[index]);
+                        let score = (q.score === 1) ? answer : (6 - answer);
+                        scores.push(score);
+                    });
+                    const sum = scores.reduce((a, b) => a + b, 0);
+                    const avg = sum / (scores.length || 1);
+                    let resultCategory = "Medium";
+                    if (avg >= 4.0) { resultCategory = "High"; } 
+                    else if (avg < 3.0) { resultCategory = "Low"; }
+                    state.results.eq = { score: avg.toFixed(1), category: resultCategory };
+                    break;
+                }
+
+                case 'type_abc': {
+                    let typeCounts = { A: 0, B: 0, C: 0 };
+                    quiz.questions.forEach((q, index) => {
+                        const answer = userAnswers[index];
+                        const type = q.types[answer.toLowerCase()];
+                        if(type) { typeCounts[type]++; }
+                    });
+                    const primaryType = Object.entries(typeCounts)
+                        .sort(([, a], [, b]) => b - a)[0][0];
+                    state.results.type_abc = primaryType;
+                    break;
+                }
+            }
+            // --- Save results after calculation ---
+            saveResultsState();
+            // --- Clear progress for this test ---
+            clearProgressState(testKey);
+        }
+
+        // --- RENDER FUNCTIONS (HTML TEMPLATES) ---
+
+        // Render Modal
+        function renderModal(title, content, buttons) {
+            let buttonsHtml = buttons ? buttons.map(btn => 
+                `<button class="${btn.class} w-full sm:w-auto" id="${btn.id}">${btn.text}</button>`
+            ).join('') : '';
+
+            modalContainer.innerHTML = `
+                <div class="modal-backdrop">
+                    <div class="modal fade-in">
+                        <h2 class="text-2xl font-bold mb-4">${title}</h2>
+                        <div class="text-gray-700 mb-6">${content}</div>
+                        <div class="flex flex-col sm:flex-row-reverse sm:space-x-4 sm:space-x-reverse space-y-3 sm:space-y-0">
+                            ${buttonsHtml}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function closeModal() {
+            modalContainer.innerHTML = '';
+        }
+
+        // Render Home Page
+        function renderHome() {
+            state.currentPage = 'home';
+            state.currentTestKey = null;
+            
+            // -- UPDATE: Added Import Button next to Share Button --
+            let shareSection = `
+                <div class="bg-gray-200 rounded-lg p-6 mb-8 text-center">
+                    <h2 class="text-2xl font-bold text-gray-900 mb-3">Share & Compare</h2>
+                    <p class="text-gray-700 mb-4">Share your results with a friend to compare!</p>
+                    <div class="flex flex-col sm:flex-row justify-center space-y-3 sm:space-y-0 sm:space-x-4">
+                        <button id="share-btn" class="bg-gray-600 text-white font-bold py-3 px-6 rounded-lg shadow transition-all duration-200 hover:bg-gray-700">
+                            Generate Share Link
+                        </button>
+                        <button id="import-btn" class="bg-white text-gray-700 border border-gray-300 font-bold py-3 px-6 rounded-lg shadow transition-all duration-200 hover:bg-gray-50">
+                            Import Friend's Results
+                        </button>
+                    </div>
+                    ${state.compareResults ? `
+                        <div class="mt-4 bg-indigo-100 text-indigo-800 p-3 rounded border border-indigo-200 inline-block">
+                            <strong>Comparing Mode Active</strong> 
+                            <button id="clear-compare-btn" class="ml-3 text-sm underline hover:text-indigo-900">Clear & Stop Comparing</button>
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+            
+            let quizCards = '';
+            for (const [key, quiz] of Object.entries(quizzes)) {
+                // -- FIX: Updated check to handle null vs undefined properly --
+                const isCompleted = state.results[key] != null;
+                const hasCompareData = state.compareResults && state.compareResults[key];
+                
+                quizCards += `
+                    <div class="bg-white rounded-lg shadow-lg overflow-hidden transition-all duration-300 hover:shadow-xl flex flex-col relative">
+                        ${isCompleted ? '<span class="absolute top-3 right-3 bg-green-500 text-white text-xs font-bold px-2 py-1 rounded-full z-10">Completed</span>' : ''}
+                        <div class="p-6 flex-grow">
+                            <h2 class="text-2xl font-bold text-gray-900 mb-2">${quiz.title}</h2>
+                            <p class="text-gray-600">${quiz.description}</p>
+                        </div>
+                        <div class="p-6 bg-gray-50">
+                            <button data-testkey="${key}" class="start-btn w-full bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow transition-all duration-200 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300">
+                                ${isCompleted ? 'Retake Test' : 'Start Test'}
+                            </button>
+                            ${isCompleted ? `
+                            <button data-testkey="${key}" class="view-results-btn w-full ${hasCompareData ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-gray-600 hover:bg-gray-700'} text-white font-bold py-3 px-6 rounded-lg shadow transition-all duration-200 focus:outline-none focus:ring-4 focus:ring-gray-300 mt-3">
+                                ${hasCompareData ? 'Compare Results' : 'View Results'}
+                            </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                `;
+            }
+
+            app.innerHTML = `
+                <div class="max-w-6xl mx-auto fade-in">
+                    <header class="text-center mb-10">
+                        <h1 class="text-5xl font-extrabold text-gray-900 mb-4">Personality Test Hub</h1>
+                        <p class="text-xl text-gray-600">${state.compareResults ? "Comparing your results with a friend!" : "Welcome! Select a test to learn more."}</p>
+                    </header>
+                    <main>
+                        ${shareSection}
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                            ${quizCards}
+                        </div>
+                    </main>
+                </div>
+            `;
+        }
+
+        // Render a Single Question
+        function renderQuestion() {
+            const testKey = state.currentTestKey;
+            const quiz = quizzes[testKey];
+            const qIndex = state.currentQuestionIndex;
+            const question = quiz.questions[qIndex];
+            const progress = ((qIndex + 1) / quiz.questions.length) * 100;
+            
+            // Check for saved answer
+            const savedAnswer = state.answers[testKey] ? state.answers[testKey][qIndex] : null;
+
+            let optionsHtml = '';
+            if (quiz.type === 'scale') {
+                optionsHtml = `
+                    <div class="flex justify-between items-start space-x-2 sm:space-x-4">
+                        ${[1, 2, 3, 4, 5].map(val => `
+                            <label class="scale-radio-label">
+                                <input type="radio" name="option" value="${val}" class="scale-radio scale-option" ${savedAnswer == val ? 'checked' : ''}>
+                                <span class="mt-2 block">${val}</span>
+                            </label>
+                        `).join('')}
+                    </div>
+                    <div class="flex justify-between text-xs sm:text-sm text-gray-500 mt-2 px-1">
+                        <span>Strongly<br>Disagree</span>
+                        <span class="text-right">Strongly<br>Agree</span>
+                    </div>
+                `;
+            } else {
+                optionsHtml = `
+                    <button data-answer="A" class="answer-btn w-full text-left bg-white border-2 ${savedAnswer === 'A' ? 'border-blue-500' : 'border-gray-300'} p-6 rounded-lg shadow-sm transition-all duration-200 hover:border-blue-500 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-blue-200">
+                        <span class="text-lg text-gray-800">${question.a}</span>
+                    </button>
+                    <button data-answer="B" class="answer-btn w-full text-left bg-white border-2 ${savedAnswer === 'B' ? 'border-blue-500' : 'border-gray-300'} p-6 rounded-lg shadow-sm transition-all duration-200 hover:border-blue-500 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-blue-200">
+                        <span class="text-lg text-gray-800">${question.b}</span>
+                    </button>
+                `;
+            }
+
+            const questionTemplate = `
+                <div class="max-w-3xl mx-auto bg-white rounded-lg shadow-2xl overflow-hidden fade-in">
+                    <header class="p-6 border-b border-gray-200">
+                        <div class="w-full bg-gray-200 rounded-full h-2.5 mb-4">
+                            <div class="bg-blue-600 h-2.5 rounded-full" style="width: ${progress}%"></div>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <h2 class="text-2xl font-bold text-gray-900">${quiz.title}</h2>
+                            <span class="text-lg font-semibold text-gray-600">${qIndex + 1} / ${quiz.questions.length}</span>
+                        </div>
+                    </header>
+                    <div class="p-8 sm:p-10">
+                        <h3 class="text-2xl sm:text-3xl font-semibold text-gray-800 mb-8 min-h-[6rem]">${question.q}</h3>
+                        <div class="space-y-4">
+                            ${optionsHtml}
+                        </div>
+                    </div>
+                </div>
+                <button class="back-btn mt-8 text-blue-600 font-semibold hover:underline">Back to Home</button>
+            `;
+            
+            app.innerHTML = questionTemplate;
+
+            if (quiz.type === 'scale') {
+                const container = app.querySelector('.space-y-4');
+                const nextButton = document.createElement('button');
+                nextButton.innerText = 'Next';
+                nextButton.disabled = !savedAnswer; // Enable if answer already saved
+                nextButton.className = `next-btn w-full bg-blue-600 text-white font-bold py-3 px-6 rounded-lg shadow mt-8 transition-all duration-200 ${savedAnswer ? 'hover:bg-blue-700' : 'opacity-50 cursor-not-allowed'}`;
+                container.appendChild(nextButton);
+
+                container.addEventListener('change', (e) => {
+                    if (e.target.name === 'option') {
+                        nextButton.disabled = false;
+                        nextButton.classList.remove('opacity-50', 'cursor-not-allowed');
+                        nextButton.classList.add('hover:bg-blue-700');
+                    }
+                });
+            }
+        }
+
+        // --- Render Results Page ---
+        // This function now just dispatches to a specific renderer
+        function renderResults() {
+            state.currentPage = 'results';
+            const testKey = state.currentTestKey;
+            
+            // This is the big change: if we have compare data, we show the compare view.
+            if (state.compareResults && state.compareResults[testKey] && state.results[testKey]) {
+                renderComparisonResults(testKey);
+            } else {
+                renderSingleResult(testKey);
+            }
+        }
+
+        // --- NEW: Renders just a single user's results ---
+        function renderSingleResult(testKey) {
+            const quiz = quizzes[testKey];
+            const resultData = state.results[testKey];
+            let resultHtml = getResultHtml(testKey, resultData); // Use helper
+
+            app.innerHTML = `
+                <div class="max-w-4xl mx-auto text-center fade-in">
+                    <header class="mb-10">
+                        <h1 class="text-5xl font-extrabold text-gray-900 mb-4">Your Results</h1>
+                        <p class="text-xl text-gray-600">You completed the ${quiz.title}!</p>
+                    </header>
+                    <main class="bg-white rounded-lg shadow-2xl text-left p-8 sm:p-12 mb-8">
+                        ${resultHtml}
+                    </main>
+                    <button class="back-btn text-lg bg-blue-600 text-white font-bold py-3 px-8 rounded-lg shadow transition-all duration-200 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300">
+                        Back to Home
+                    </button>
+                </div>
+            `;
+        }
+
+        // --- NEW: Renders a side-by-side comparison ---
+        function renderComparisonResults(testKey) {
+            const quiz = quizzes[testKey];
+            const myResultData = state.results[testKey];
+            const friendResultData = state.compareResults[testKey];
+            
+            let myResultHtml = getResultHtml(testKey, myResultData);
+            let friendResultHtml = getResultHtml(testKey, friendResultData);
+
+            app.innerHTML = `
+                <div class="max-w-7xl mx-auto text-center fade-in">
+                    <header class="mb-10">
+                        <h1 class="text-5xl font-extrabold text-gray-900 mb-4">Comparison: ${quiz.title}</h1>
+                        <p class="text-xl text-gray-600">See how your results stack up!</p>
+                    </header>
+                    <main class="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
+                        <div class="bg-white rounded-lg shadow-2xl text-left p-8 sm:p-12">
+                            <h2 class="text-3xl font-bold text-blue-600 mb-6 text-center">Your Result</h2>
+                            ${myResultHtml}
+                        </div>
+                        <div class="bg-white rounded-lg shadow-2xl text-left p-8 sm:p-12">
+                            <h2 class="text-3xl font-bold text-indigo-600 mb-6 text-center">Friend's Result</h2>
+                            ${friendResultHtml}
+                        </div>
+                    </main>
+                    <button class="back-btn text-lg bg-blue-600 text-white font-bold py-3 px-8 rounded-lg shadow transition-all duration-200 hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300">
+                        Back to Home
+                    </button>
+                </div>
+            `;
+        }
+        
+        // --- NEW: Helper to get HTML for any result type ---
+        // This makes the logic reusable for single and compare views
+        function getResultHtml(testKey, resultData) {
+            const quiz = quizzes[testKey];
+            if (!resultData) return '<p class="text-gray-500 text-center italic">No data available.</p>';
+            
+            let resultHtml = '';
+            switch (testKey) {
+                 case 'mbti': {
+                    const r = quiz.results[resultData];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">4-letter type is:</p>
+                        <h2 class="text-7xl font-extrabold text-blue-600 mb-4 text-center">${resultData}</h2>
+                        <h3 class="text-4xl font-bold text-gray-900 mb-6 text-center">${r.title}</h3>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+                case 'strengths': {
+                    let themeList = resultData.map(themeKey => {
+                        const theme = quiz.themes[themeKey];
+                        return `
+                            <li class="bg-gray-100 p-6 rounded-lg shadow-sm">
+                                <h4 class="text-2xl font-bold text-blue-600 mb-2">${themeKey}</h4>
+                                <p class="text-gray-700">${theme}</p>
+                            </li>
+                        `;
+                    }).join('');
+                    resultHtml = `
+                        <h2 class="text-3xl font-bold text-gray-900 mb-6 text-center">Top 5 Themes:</h2>
+                        <ul class="space-y-6">
+                            ${themeList}
+                        </ul>
+                    `;
+                    break;
+                }
+                case 'attachment': {
+                    const r = quiz.results[resultData.primary];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">Primary style is:</p>
+                        <h2 class="text-5xl font-extrabold text-blue-600 mb-6 text-center">${r.title}</h2>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+                case 'bigfive': {
+                    let traitList = Object.entries(resultData).map(([trait, score]) => {
+                        const r = quiz.results[trait][score > 50 ? 'High' : 'Low'];
+                        return `
+                            <div class="bg-gray-100 p-6 rounded-lg shadow-sm">
+                                <h4 class="text-2xl font-bold text-blue-600 mb-2">${r.title} (${score}%)</h4>
+                                <div class="w-full bg-gray-300 rounded-full h-4">
+                                    <div class="bg-blue-600 h-4 rounded-full" style="width: ${score}%"></div>
+                                </div>
+                                <p class="text-gray-700 mt-3">${r.desc}</p>
+                            </div>
+                        `;
+                    }).join('');
+                    resultHtml = `
+                        <h2 class="text-3xl font-bold text-gray-900 mb-6 text-center">Big Five (OCEAN) Results:</h2>
+                        <div class="space-y-6">${traitList}</div>
+                    `;
+                    break;
+                }
+                case 'enneagram': {
+                    const r = quiz.results[resultData];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">Primary Enneagram type:</p>
+                        <h2 class="text-7xl font-extrabold text-blue-600 mb-4 text-center">Type ${resultData}</h2>
+                        <h3 class="text-4xl font-bold text-gray-900 mb-2 text-center">${r.title}</h3>
+                        <p class="text-xl font-semibold text-blue-500 mb-6 text-center">${r.center}</p>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+                case 'lovelanguages': {
+                     let langList = resultData.map(lang => {
+                        const r = quiz.results[lang.type];
+                        return `
+                            <li class="bg-gray-100 p-6 rounded-lg shadow-sm">
+                                <h4 class="text-2xl font-bold text-blue-600 mb-2">${r.title}</h4>
+                                <p class="text-gray-700">${r.desc}</p>
+                            </li>
+                        `;
+                    }).join('');
+                    resultHtml = `
+                        <h2 class="text-3xl font-bold text-gray-900 mb-6 text-center">Love Languages:</h2>
+                        <p class="text-lg text-gray-600 mb-6 text-center">Primary language is listed first.</p>
+                        <ul class="space-y-6">
+                            ${langList}
+                        </ul>
+                    `;
+                    break;
+                }
+                case 'disc': {
+                    const r = quiz.results[resultData.primary];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">Primary DISC style:</p>
+                        <h2 class="text-7xl font-extrabold text-blue-600 mb-4 text-center">${resultData.primary}</h2>
+                        <h3 class="text-4xl font-bold text-gray-900 mb-6 text-center">${r.title}</h3>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+                case 'grit': {
+                    const r = quiz.results[resultData.category];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">Grit Score is:</p>
+                        <h2 class="text-7xl font-extrabold text-blue-600 mb-4 text-center">${resultData.score} / 5.0</h2>
+                        <h3 class="text-4xl font-bold text-gray-900 mb-6 text-center">${r.title}</h3>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+                case 'multi_intel': {
+                    let rankedList = resultData.map(key => {
+                        const r = quiz.results[key];
+                        return `
+                            <li class="bg-gray-100 p-6 rounded-lg shadow-sm">
+                                <h4 class="text-2xl font-bold text-blue-600 mb-2">${r.title}</h4>
+                                <p class="text-gray-700">${r.desc}</p>
+                            </li>
+                        `;
+                    }).join('');
+                    resultHtml = `
+                        <h2 class="text-3xl font-bold text-gray-900 mb-6 text-center">Intelligences, Ranked:</h2>
+                        <p class="text-lg text-gray-600 mb-6 text-center">Strongest intelligences are listed first.</p>
+                        <ul class="space-y-6">
+                            ${rankedList}
+                        </ul>
+                    `;
+                    break;
+                }
+                case 'eq': {
+                    const r = quiz.results[resultData.category];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">EQ Score is:</p>
+                        <h2 class="text-7xl font-extrabold text-blue-600 mb-4 text-center">${resultData.score} / 5.0</h2>
+                        <h3 class="text-4xl font-bold text-gray-900 mb-6 text-center">${r.title}</h3>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+                case 'type_abc': {
+                    const r = quiz.results[resultData];
+                    resultHtml = `
+                        <p class="text-2xl text-gray-600 mb-4 text-center">Dominant style:</p>
+                        <h2 class="text-7xl font-extrabold text-blue-600 mb-4 text-center">Type ${resultData}</h2>
+                        <h3 class="text-4xl font-bold text-gray-900 mb-6 text-center">${r.title}</h3>
+                        <p class="text-xl text-gray-700 leading-relaxed">${r.desc}</p>
+                    `;
+                    break;
+                }
+            }
+            return resultHtml;
+        }
+
+        // --- EVENT HANDLING ---
+        function handleAnswer(answer) {
+            const testKey = state.currentTestKey;
+            const qIndex = state.currentQuestionIndex;
+            
+            if (!state.answers[testKey]) state.answers[testKey] = {};
+            state.answers[testKey][qIndex] = answer;
+            saveProgressState();
+
+            if (qIndex < quizzes[testKey].questions.length - 1) {
+                state.currentQuestionIndex++;
+                renderQuestion();
+            } else {
+                calculateResults(testKey);
+                renderResults();
+            }
+        }
+        
+        // --- Handle Test Start ---
+        function handleTestStart(testKey) {
+            try {
+                const savedProgress = localStorage.getItem(APP_STATE_KEY_PROGRESS);
+                if (savedProgress) {
+                    const progress = JSON.parse(savedProgress);
+                    if (progress.currentTestKey === testKey && progress.currentQuestionIndex > 0) {
+                        renderModal(
+                            "Resume Test?",
+                            `<p>We found your saved progress for the ${quizzes[testKey].title}.</p><p>Would you like to resume from where you left off?</p>`,
+                            [
+                                { text: 'Start Over', class: 'bg-gray-300 hover:bg-gray-400 py-2 px-4 rounded', id: 'modal-start-over' },
+                                { text: 'Resume', class: 'bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded', id: 'modal-resume' }
+                            ]
+                        );
+                        return; 
+                    }
+                }
+            } catch (e) { console.error("Error reading progress", e); }
+            startTest(testKey, false);
+        }
+
+        // --- Start Test function ---
+        function startTest(testKey, shouldResume) {
+            state.currentPage = 'test';
+            state.currentTestKey = testKey;
+            
+            if (shouldResume) {
+                const savedProgress = JSON.parse(localStorage.getItem(APP_STATE_KEY_PROGRESS));
+                state.currentQuestionIndex = savedProgress.currentQuestionIndex || 0;
+                if (!state.answers[testKey]) state.answers[testKey] = {};
+            } else {
+                state.currentQuestionIndex = 0;
+                state.answers[testKey] = {}; 
+            }
+            renderQuestion();
+        }
+        
+        // --- Handle Share Click ---
+        function handleShareClick() {
+            try {
+                const dataToShare = btoa(JSON.stringify(state.results));
+                const shareUrl = `${window.location.href.split('?')[0]}?compareData=${dataToShare}`;
+                
+                renderModal(
+                    "Share Your Results",
+                    `<p class="mb-4">Copy this link to send to a friend! When they open it, they'll be able to compare their results with yours.</p>
+                    <input id="share-url-input" class="w-full p-2 border border-gray-300 rounded" type="text" value="${shareUrl}" readonly>`,
+                    [
+                        { text: 'Close', class: 'bg-gray-300 hover:bg-gray-400 py-2 px-4 rounded', id: 'modal-close' },
+                        { text: 'Copy Link', class: 'bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded', id: 'modal-copy-link' }
+                    ]
+                );
+            } catch (e) { console.error("Failed to create share link", e); }
+        }
+        
+        // --- NEW: Handle Import Click ---
+        function handleImportClick() {
+            renderModal(
+                "Import Friend's Results",
+                `<p class="mb-4">Paste the share link (or the code at the end of the link) from your friend below to start comparing:</p>
+                <textarea id="import-input" class="w-full p-2 border border-gray-300 rounded h-24" placeholder="Paste here..."></textarea>`,
+                [
+                    { text: 'Cancel', class: 'bg-gray-300 hover:bg-gray-400 py-2 px-4 rounded', id: 'modal-close' },
+                    { text: 'Import & Compare', class: 'bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded', id: 'modal-import-confirm' }
+                ]
+            );
+        }
+        
+        // --- NEW: Clear Comparison ---
+        function clearComparison() {
+            state.compareResults = null;
+            renderHome();
+        }
+
+        // Main event listener
+        app.addEventListener('click', (e) => {
+            const startBtn = e.target.closest('.start-btn');
+            const answerBtn = e.target.closest('.answer-btn');
+            const nextBtn = e.target.closest('.next-btn');
+            const backBtn = e.target.closest('.back-btn');
+            const viewResultsBtn = e.target.closest('.view-results-btn');
+            const shareBtn = e.target.closest('#share-btn');
+            const importBtn = e.target.closest('#import-btn'); // New
+            const clearCompareBtn = e.target.closest('#clear-compare-btn'); // New
+
+            if (startBtn) {
+                e.preventDefault();
+                handleTestStart(startBtn.dataset.testkey);
+            }
+            if (viewResultsBtn) {
+                e.preventDefault();
+                state.currentTestKey = viewResultsBtn.dataset.testkey;
+                renderResults();
+            }
+            if (answerBtn) {
+                e.preventDefault();
+                handleAnswer(answerBtn.dataset.answer);
+            }
+            if (nextBtn && !nextBtn.disabled) {
+                e.preventDefault();
+                const selected = app.querySelector('input[name="option"]:checked');
+                if (selected) { handleAnswer(selected.value); }
+            }
+            if (backBtn) {
+                e.preventDefault();
+                renderHome();
+            }
+            if (shareBtn) {
+                e.preventDefault();
+                handleShareClick();
+            }
+            if (importBtn) {
+                e.preventDefault();
+                handleImportClick();
+            }
+            if (clearCompareBtn) {
+                e.preventDefault();
+                clearComparison();
+            }
+        });
+        
+        // Modal event listener
+        modalContainer.addEventListener('click', (e) => {
+            const modalClose = e.target.closest('#modal-close');
+            const modalResume = e.target.closest('#modal-resume');
+            const modalStartOver = e.target.closest('#modal-start-over');
+            const modalCopyLink = e.target.closest('#modal-copy-link');
+            const modalImportConfirm = e.target.closest('#modal-import-confirm'); // New
+
+            if (modalClose) {
+                e.preventDefault();
+                closeModal();
+            }
+            if (modalResume) {
+                e.preventDefault();
+                startTest(state.currentTestKey, true);
+                closeModal();
+            }
+            if (modalStartOver) {
+                e.preventDefault();
+                startTest(state.currentTestKey, false);
+                closeModal();
+            }
+            if (modalCopyLink) {
+                e.preventDefault();
+                const input = document.getElementById('share-url-input');
+                input.select();
+                try { document.execCommand('copy'); e.target.innerText = 'Copied!'; } 
+                catch (err) { console.error('Failed to copy text: ', err); }
+            }
+            // --- New Import Logic ---
+            if (modalImportConfirm) {
+                e.preventDefault();
+                const inputVal = document.getElementById('import-input').value.trim();
+                if (!inputVal) return;
+                
+                try {
+                    let code = inputVal;
+                    // If full URL, extract the param
+                    if (inputVal.includes('compareData=')) {
+                        const url = new URL(inputVal);
+                        code = url.searchParams.get('compareData');
+                    }
+                    
+                    state.compareResults = JSON.parse(atob(code));
+                    closeModal();
+                    renderHome(); // Refresh to show "Comparing" banner
+                } catch (err) {
+                    alert("Invalid code or link. Please try again.");
+                    console.error(err);
+                }
+            }
+        });
+
+        // --- INITIAL RENDER ---
+        loadState();
+        renderHome();
+
+    </script>
+</body>
+</html>
